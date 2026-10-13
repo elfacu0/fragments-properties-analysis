@@ -7,26 +7,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from config import AGG_MODES, PROTEIN_COL, TARGET_COL
-from descriptor_distributions import OUT_DIR, summarize_mode
+from config import AGG_MODES, TARGET_COL
+from descriptor_distributions import OUT_DIR, build_mode_features
 
 PROTEIN_CSV_COL = "protein"
 TOP_K = 12
 N_TOP_TABLE = 20
 
 
-def top_pooled(assoc: pd.DataFrame, k: int) -> pd.DataFrame:
-    pooled = assoc[assoc[PROTEIN_CSV_COL] == "pooled"].copy()
-    pooled["abs_r"] = pooled["point_biserial_r"].abs()
-    return pooled.sort_values("abs_r", ascending=False).head(k)
+def top_by_protein(assoc: pd.DataFrame, protein: str, k: int) -> pd.DataFrame:
+    sub = assoc[assoc[PROTEIN_CSV_COL] == protein].copy()
+    sub["abs_r"] = sub["point_biserial_r"].abs()
+    return sub.sort_values("abs_r", ascending=False).head(k)
 
 
-def ecdf_pipeline(mode: str, assoc: pd.DataFrame) -> Path:
-    _, _, pooled = summarize_mode(mode)
-    y = pooled[TARGET_COL].to_numpy(dtype=int)
-    x = pooled.drop(columns=[PROTEIN_COL, TARGET_COL])
-
-    top = top_pooled(assoc, TOP_K)
+def draw_ecdf_grid(top: pd.DataFrame, x: pd.DataFrame, y: np.ndarray, title: str, out: Path) -> None:
     probs = np.linspace(0.0, 1.0, 500)
     nrows, ncols = 3, 4
     fig, axes = plt.subplots(nrows, ncols, figsize=(3.1 * ncols, 2.6 * nrows))
@@ -52,12 +47,29 @@ def ecdf_pipeline(mode: str, assoc: pd.DataFrame) -> Path:
         ax.set_xlabel("descriptor value", fontsize=7)
     for ax in axes[:, 0]:
         ax.set_ylabel("cumulative fraction", fontsize=7)
-    fig.suptitle(f"Pooled class ECDFs — top {TOP_K} by |point-biserial r| ({mode})", fontsize=11)
+    fig.suptitle(title, fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.97))
-    out = OUT_DIR / f"ecdf_{mode}_top{TOP_K}.png"
     fig.savefig(out, dpi=160)
     plt.close(fig)
-    return out
+
+
+def ecdf_pipeline(mode: str, assoc: pd.DataFrame) -> list[Path]:
+    outs = []
+    proteins = sorted(p for p in assoc[PROTEIN_CSV_COL].unique() if p != "pooled")
+    for protein in proteins:
+        ft = build_mode_features(protein, mode)
+        y = ft[TARGET_COL].to_numpy(dtype=int)
+        x = ft.drop(columns=TARGET_COL)
+        out = OUT_DIR / f"ecdf_{mode}_{protein}_top{TOP_K}.png"
+        draw_ecdf_grid(
+            top_by_protein(assoc, protein, TOP_K),
+            x,
+            y,
+            f"{protein} class ECDFs — top {TOP_K} by |point-biserial r| ({mode})",
+            out,
+        )
+        outs.append(out)
+    return outs
 
 
 def _med_label(vals: np.ndarray) -> str:
@@ -126,8 +138,9 @@ def main() -> None:
         write_top_table(mode, assoc)
         print(f"  [{mode}] top_descriptors_{mode}.md")
         if mode != "both":
-            print(f"  [{mode}] {ecdf_pipeline(mode, assoc).name}")
-    print(f"Saved ECDF grids + top-descriptor tables to {OUT_DIR}")
+            for out in ecdf_pipeline(mode, assoc):
+                print(f"  [{mode}] {out.name}")
+    print(f"Saved per-protein ECDF grids + top-descriptor tables to {OUT_DIR}")
 
 
 if __name__ == "__main__":

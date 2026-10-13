@@ -113,6 +113,58 @@ def summarize_mode(mode: str) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("mean_weight_pct", ascending=False).reset_index(drop=True)
 
 
+VSA_BINS = {"PEOE_VSA": 14, "SlogP_VSA": 12, "SMR_VSA": 10, "EState_VSA": 11, "VSA_EState": 10}
+BCUT2D_KEYS = ("MWHI", "MWLOW", "CHGHI", "CHGLO", "LOGPHI", "LOGPLOW", "MRHI", "MRLOW")
+
+
+def bin_members(reps: list[str]) -> pd.DataFrame:
+    rows = []
+    for fam, n in VSA_BINS.items():
+        for b in range(1, n + 1):
+            for rep in reps:
+                rows.append(
+                    {
+                        "family": fam,
+                        "bin": b,
+                        "representation": rep,
+                        "descriptor": f"{rep}_{fam}{b}",
+                    }
+                )
+    for key in BCUT2D_KEYS:
+        for rep in reps:
+            rows.append(
+                {
+                    "family": "BCUT2D (HI/LO extremes)",
+                    "bin": None,
+                    "representation": rep,
+                    "descriptor": f"{rep}_BCUT2D_{key}",
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def summarize_bin_ranking(mode: str) -> pd.DataFrame:
+    reps = ["mean", "absdiff"] if mode == "both" else [mode]
+    files = shap_files(mode)
+    recs = []
+    for fp in files:
+        df = pd.read_csv(fp)
+        total = df["mean_abs_shap"].sum()
+        for feature, score in zip(df["feature"], df["mean_abs_shap"]):
+            rep = "absdiff" if feature.startswith("absdiff_") else "mean"
+            recs.append({"representation": rep, "descriptor": feature, "prop": score / total})
+    d = pd.DataFrame(recs)
+    w = (
+        d.groupby(["representation", "descriptor"])["prop"].mean().mul(100)
+        .rename("weight_pct").reset_index()
+    )
+    table = bin_members(reps).merge(w, how="left", on=["representation", "descriptor"]).fillna({"weight_pct": 0.0})
+    table["mode"] = mode
+    table = table.sort_values(["family", "representation", "weight_pct"], ascending=[True, True, False])
+    table["rank_in_family"] = table.groupby(["family", "representation"]).cumcount().add(1)
+    return table[["mode", "family", "bin", "representation", "descriptor", "weight_pct", "rank_in_family"]]
+
+
 def _md_table(summary: pd.DataFrame) -> str:
     float_cols = summary.select_dtypes(include="float").columns
     table = summary.astype(object)
@@ -143,6 +195,8 @@ def main() -> None:
         print(f"  [{mode}] saved")
 
     pd.concat(combined, ignore_index=True).to_csv(OUT_DIR / "all_modes.csv", index=False)
+    for mode in MODES:
+        summarize_bin_ranking(mode).to_csv(OUT_DIR / f"bin_ranking_{mode}.csv", index=False)
     print(f"Saved category tables to {OUT_DIR}")
 
 

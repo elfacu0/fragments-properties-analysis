@@ -1,0 +1,8 @@
+rdkit
+pandas
+pyarrow
+numpy
+xgboost
+scikit-learn
+shap
+matplotlib
